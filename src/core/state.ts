@@ -3,10 +3,12 @@ import { controls } from '../domain/controls'
 import { readState, writeState } from './storage'
 import { evaluate } from '../domain/analysis'
 import { validateFields } from './validation'
-import type { Item, Parameters, Role, Snapshot, State } from './types'
+import { inspectCertificate, draftPanels } from './imports'
+import type { Certificate } from './certificate'
+import type { Draft, Item, Parameters, Role, Snapshot, State } from './types'
 
 export function createWorkspace() {
-  let current: State = readState() ?? { items: structuredClone(seedRecords), runs: [], handoffs: [], role: 'operator' }
+  let current: State = readState() ?? { items: structuredClone(seedRecords), runs: [], handoffs: [], drafts: [], role: 'operator' }
   const observers = new Set<() => void>()
 
   function commit(next: State) {
@@ -52,6 +54,7 @@ export function createWorkspace() {
           parameters: { ...parameters },
           inputs: items.map(item => item.name + ' · ' + item.id),
           result: evaluate(items, parameters),
+          panels: structuredClone(items),
         }
         return commit({ ...current, runs: [run, ...current.runs] })
       } catch {
@@ -65,6 +68,35 @@ export function createWorkspace() {
       if (current.handoffs.some(handoff => handoff.runId === runId)) return '这份记录已签发。'
       const handoffs = [{ runId, at: new Date().toISOString(), note: note.trim() }, ...current.handoffs]
       return commit({ ...current, handoffs })
+    },
+    import(certificate: Certificate) {
+      if (current.role !== 'operator') return '请切换到录入员后另存底稿。'
+      if (current.drafts.some(draft => draft.runId === certificate.run.id)) return '这份凭证已经另存过底稿，未重复导入。'
+      const inspection = inspectCertificate(certificate)
+      if (inspection.kind === 'legacy') return '旧凭证缺少分格资料，只能查阅，无法另存底稿。'
+      if (inspection.kind === 'mismatch') return inspection.message
+      const panels = draftPanels(certificate)
+      const incoming: Item[] = []
+      for (const panel of panels) {
+        const values = { ...panel.values, before: '无' }
+        const error = validateFields(fields, values)
+        if (error) return `凭证中的分格 ${panel.name} 无法另存：${error}`
+        incoming.push(panel)
+      }
+      const existing = new Set(current.items.map(item => item.id))
+      const added = incoming.filter(item => !existing.has(item.id))
+      const kept = incoming.filter(item => existing.has(item.id)).map(item => item.id)
+      const draft: Draft = {
+        id: crypto.randomUUID(),
+        certId: certificate.run.id,
+        runId: certificate.run.id,
+        at: new Date().toISOString(),
+        panelIds: incoming.map(item => item.id),
+        added: added.map(item => item.id),
+        kept,
+      }
+      // 底稿与新增分格一次性提交：中断时要么两条都落盘，要么都未落盘，重试不会重复。
+      return commit({ ...current, items: [...current.items, ...added], drafts: [draft, ...current.drafts] })
     },
   }
 }

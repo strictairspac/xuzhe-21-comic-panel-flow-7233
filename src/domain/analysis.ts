@@ -3,6 +3,11 @@ import type { Finding, Item, Parameters, Result, Tone } from '../core/types'
 type Panel = { id: string; name: string; x: number; y: number; width: number; height: number; before: string }
 type OrderGraph = Map<string, Set<string>>
 
+export function readOrder(result: Result): string[] {
+  if (Array.isArray(result.order)) return result.order
+  return result.findings.filter(finding => finding.value.startsWith('第 ')).map(finding => finding.id)
+}
+
 function readPanel(item: Item): Panel {
   return {
     id: item.id,
@@ -42,8 +47,7 @@ function sortPanels(panels: Panel[], graph: OrderGraph, rightFirst: boolean): Pa
   return ordered
 }
 
-export function evaluate(items: Item[], parameters: Parameters): Result {
-  const width = Math.max(1, Number(parameters.width) || 1)
+export function evaluate(items: Item[], parameters: Parameters): Result {  const width = Math.max(1, Number(parameters.width) || 1)
   const height = Math.max(1, Number(parameters.height) || 1)
   const gutter = Math.max(0, Number(parameters.gutter) || 0)
   const rightFirst = parameters.direction === '逐行从右读'
@@ -146,6 +150,7 @@ export function evaluate(items: Item[], parameters: Parameters): Result {
       { label: '过窄间距', value: String(gutterCount), detail: `上下或同行相邻投影，阈值 ${gutter} px` },
     ],
     findings: [...issues, ...orderFindings],
+    order: ordered.map(panel => panel.id),
     plot,
   }
 }
